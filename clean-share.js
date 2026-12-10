@@ -187,6 +187,8 @@
 				e.clipboardData.setData("text/plain", cleaned);
 				e.clipboardData.setData("text/uri-list", cleaned);
 				markCleanedCopy();
+			} else if (cleaned === candidate) {
+				lastCleanedCopyAt = 0;
 			}
 		} catch (error) {
 			log.warn("[SpotifyLinkCleaner] copy event", error);
@@ -222,6 +224,7 @@
 			const wrapper = function (text) {
 				const output = active ? cleanSpotifyUrl(text) : text;
 				if (output !== text) markCleanedCopy();
+				else lastCleanedCopyAt = 0;
 				return original.call(clipboard, output);
 			};
 			try {
@@ -258,6 +261,7 @@
 						return new ClipboardItem(data);
 					}));
 					if (changed) markCleanedCopy();
+					else lastCleanedCopyAt = 0;
 					return original.call(clipboard, converted);
 				} catch (error) {
 					log.warn("[SpotifyLinkCleaner] clipboard.write conversion", error);
@@ -284,6 +288,7 @@
 			const wrapper = function (value) {
 				const output = active ? cleanSpotifyUrl(value) : value;
 				if (output !== value) markCleanedCopy();
+				else lastCleanedCopyAt = 0;
 				return original.call(clipApi, output);
 			};
 			try {
@@ -407,6 +412,13 @@
 		const info = await releaseInfo().catch(() => null);
 		const notes = info?.pending || {};
 		const found = { version, build, changelog: notes.changelog, fixes: notes.fixes };
+		try {
+			const previous = JSON.parse(store.get("available") || "null");
+			if (previous?.build && previous.build !== build) {
+				store.del("remindAt");
+				store.del("remindNextLaunch");
+			}
+		} catch {}
 		store.set("available", JSON.stringify(found));
 		return found;
 	}
@@ -424,23 +436,60 @@
 
 	const UPDATE_STYLE_ID = "clean-share-update-style";
 	let updateDialogOpen = false;
+	let updateDialogKeyHandler = null;
+	let previousBodyOverflow = "";
+
+	function closeUpdatePrompt() {
+		const backdrop = document.getElementById("cs-update-backdrop");
+		backdrop?.remove();
+		document.getElementById(UPDATE_STYLE_ID)?.remove();
+		if (updateDialogKeyHandler) document.removeEventListener("keydown", updateDialogKeyHandler, true);
+		updateDialogKeyHandler = null;
+		if (updateDialogOpen && document.body) document.body.style.overflow = previousBodyOverflow;
+		updateDialogOpen = false;
+	}
+
+	function triggerFileDownload(code) {
+		const blob = new Blob([code], { type: "text/javascript;charset=utf-8" });
+		const objectUrl = URL.createObjectURL(blob);
+		const link = document.createElement("a");
+		link.href = objectUrl;
+		link.download = "clean-share.js";
+		link.style.display = "none";
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+	}
 
 	function showUpdatePrompt() {
-		if (updateDialogOpen || !document.body) return;
+		if (updateDialogOpen || !document.body || !latestRelease) return;
+		const remindNext = store.get("remindNextLaunch") === "1";
 		const remindAt = Number(store.get("remindAt") || 0);
-		if (remindAt > Date.now()) return;
-		try { if (sessionStorage.getItem("clean-share-dismissed-build") === latestRelease?.build) return; } catch {}
+		if (!remindNext && remindAt > Date.now()) return;
+		if (remindNext) store.del("remindNextLaunch");
 		updateDialogOpen = true;
+
 		const style = document.createElement("style");
 		style.id = UPDATE_STYLE_ID;
 		style.textContent = `
-		#cs-update-backdrop{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;padding:18px;font-family:var(--font-family,CircularSp,sans-serif)}
-		#cs-update-dialog{width:min(420px,100%);background:var(--spice-card,#282828);color:var(--spice-text,#fff);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:22px;box-shadow:0 18px 55px rgba(0,0,0,.45)}
-		#cs-update-dialog h2{font-size:18px;margin:0 0 8px}#cs-update-dialog p{font-size:14px;line-height:1.5;color:var(--spice-subtext,#b3b3b3);margin:0 0 18px}
-		#cs-update-dialog .csu-actions{display:flex;flex-wrap:wrap;gap:8px}#cs-update-dialog button{border:0;border-radius:999px;padding:9px 14px;font-weight:600;cursor:pointer;background:rgba(255,255,255,.12);color:inherit}#cs-update-dialog button:focus-visible{outline:2px solid var(--spice-button,#1ed760);outline-offset:3px}#cs-update-dialog .csu-primary{background:var(--spice-button,#1ed760);color:var(--spice-button-text,#000)}
-		#cs-update-dialog .csu-remind{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}#cs-update-dialog .csu-remind button{font-size:12px;padding:7px 10px}
+		#cs-update-backdrop{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:18px;font-family:var(--font-family,CircularSp,sans-serif)}
+		#cs-update-dialog{width:min(440px,100%);max-height:calc(100vh - 36px);overflow:auto;background:var(--spice-card,#282828);color:var(--spice-text,#fff);border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:24px;box-shadow:0 20px 70px rgba(0,0,0,.55)}
+		#cs-update-dialog h2{font-size:19px;line-height:1.3;margin:0 0 10px;font-weight:700}
+		#cs-update-dialog p{font-size:14px;line-height:1.55;color:var(--spice-subtext,#b3b3b3);margin:0 0 18px;white-space:pre-line}
+		#cs-update-dialog .csu-actions{display:grid;grid-template-columns:1fr;gap:9px}
+		#cs-update-dialog button{width:100%;min-height:42px;border:0;border-radius:999px;padding:10px 15px;font:inherit;font-size:13px;font-weight:700;cursor:pointer;background:rgba(255,255,255,.11);color:inherit;transition:background .15s ease,transform .15s ease}
+		#cs-update-dialog button:hover{background:rgba(255,255,255,.18)}
+		#cs-update-dialog button:active{transform:scale(.99)}
+		#cs-update-dialog button:focus-visible{outline:2px solid var(--spice-button,#1ed760);outline-offset:3px}
+		#cs-update-dialog button:disabled{opacity:.6;cursor:wait}
+		#cs-update-dialog .csu-primary{background:var(--spice-button,#1ed760);color:var(--spice-button-text,#000)}
+		#cs-update-dialog .csu-primary:hover{filter:brightness(1.06)}
+		#cs-update-dialog .csu-footnote{font-size:11px;line-height:1.45;margin:14px 0 0;color:var(--spice-subtext,#a7a7a7)}
+		#cs-update-dialog code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--spice-text,#fff);background:rgba(255,255,255,.09);padding:2px 5px;border-radius:4px}
 		`;
 		document.head?.appendChild(style);
+
 		const backdrop = document.createElement("div");
 		backdrop.id = "cs-update-backdrop";
 		const dialog = document.createElement("section");
@@ -450,39 +499,98 @@
 		dialog.setAttribute("aria-labelledby", "cs-update-title");
 		const title = document.createElement("h2");
 		title.id = "cs-update-title";
-		title.textContent = t("Une mise à jour de Spotify Link Cleaner est disponible", "A Spotify Link Cleaner update is available");
+		title.textContent = t("Une mise à jour est disponible", "An update is available");
 		const description = document.createElement("p");
-		description.textContent = t(`Une mise à jour de Spotify Link Cleaner (${latestRelease?.version || VERSION}) est disponible. Tu peux l'installer maintenant ou choisir quand être prévenu à nouveau.`, `A Spotify Link Cleaner update (${latestRelease?.version || VERSION}) is available. You can install it now or choose when to be reminded.`);
+		description.textContent = t(
+			"Une nouvelle mise à jour de Spotify Link Cleaner est disponible.\nChoisis quand télécharger le fichier de mise à jour.",
+			"A new Spotify Link Cleaner build is available.\nChoose when to download the update file."
+		);
 		const actions = document.createElement("div");
 		actions.className = "csu-actions";
-		const close = () => {
-			backdrop.remove();
-			style.remove();
-			updateDialogOpen = false;
-			try { sessionStorage.setItem("clean-share-dismissed-build", latestRelease?.build || ""); } catch {}
-		};
 		const update = document.createElement("button");
 		update.className = "csu-primary";
-		update.textContent = t("Ouvrir GitHub", "Open GitHub");
-		update.addEventListener("click", () => { store.set("remindAt", Date.now() + 86400000); close(); window.open(REPO_URL, "_blank", "noopener,noreferrer"); });
-		const later = document.createElement("button");
-		later.textContent = t("Plus tard", "Later");
-		later.addEventListener("click", () => { store.set("remindAt", Date.now() + 86400000); close(); });
-		actions.append(update, later);
-		const remind = document.createElement("div");
-		remind.className = "csu-remind";
-		const addReminder = (label, delay) => {
-			const button = document.createElement("button");
-			button.textContent = label;
-			button.addEventListener("click", () => { store.set("remindAt", delay === 0 ? 0 : Date.now() + delay); close(); });
-			remind.appendChild(button);
+		update.textContent = t("Mettre à jour", "Update now");
+		const nextLaunch = document.createElement("button");
+		nextLaunch.textContent = t("Me le rappeler au prochain lancement", "Remind me next launch");
+		const tomorrow = document.createElement("button");
+		tomorrow.textContent = t("Me le rappeler demain", "Remind me tomorrow");
+		const threeDays = document.createElement("button");
+		threeDays.textContent = t("Me le rappeler dans 3 jours", "Remind me in 3 days");
+		const footnote = document.createElement("p");
+		footnote.className = "csu-footnote";
+		footnote.textContent = t(
+			"La mise à jour sera téléchargée directement. Pour une installation manuelle, remplace ensuite clean-share.js dans le dossier Extensions et exécute spicetify apply. Spotify doit être relancé pour charger le nouveau fichier.",
+			"The update file will be downloaded directly. For a manual install, replace clean-share.js in your Extensions folder, run spicetify apply, then restart Spotify to load it."
+		);
+
+		const remember = (when) => {
+			store.del("remindAt");
+			store.del("remindNextLaunch");
+			if (when === "next") store.set("remindNextLaunch", "1");
+			if (when === "tomorrow") store.set("remindAt", Date.now() + 24 * 60 * 60 * 1000);
+			if (when === "three-days") store.set("remindAt", Date.now() + 3 * 24 * 60 * 60 * 1000);
+			closeUpdatePrompt();
 		};
-		addReminder(t("Au prochain lancement", "Next launch"), 0);
-		addReminder(t("Demain", "Tomorrow"), 86400000);
-		addReminder(t("Dans 7 jours", "In 7 days"), 7 * 86400000);
-		dialog.append(title, description, actions, remind);
+
+		update.addEventListener("click", async () => {
+			if (update.disabled) return;
+			update.disabled = true;
+			update.textContent = t("Téléchargement…", "Downloading…");
+			try {
+				const code = await remoteCode();
+				const match = code.match(/^\/\/ VERSION: (\d+\.\d+\.\d+)\s*$/m);
+				if (!match) throw new Error("Invalid update file");
+				const downloadedBuild = hashText(bodyOf(code).replace(/\r\n/g, "\n"));
+				if (match[1] !== latestRelease.version || downloadedBuild !== latestRelease.build) throw new Error("The published file changed. Please retry.");
+				triggerFileDownload(code);
+				title.textContent = t("Fichier de mise à jour téléchargé", "Update file downloaded");
+				description.textContent = t(
+					"Remplace le fichier clean-share.js dans ton dossier Spicetify Extensions, puis exécute cette commande et relance Spotify :\n\nspicetify apply",
+					"Replace clean-share.js in your Spicetify Extensions folder, then run this command and restart Spotify:\n\nspicetify apply"
+				);
+				actions.replaceChildren();
+				const copyCommand = document.createElement("button");
+				copyCommand.textContent = t("Copier spicetify apply", "Copy spicetify apply");
+				copyCommand.addEventListener("click", async () => {
+					try { await navigator.clipboard.writeText("spicetify apply"); copyCommand.textContent = t("Commande copiée ✓", "Command copied ✓"); }
+					catch { copyCommand.textContent = "spicetify apply"; }
+				});
+				const done = document.createElement("button");
+				done.className = "csu-primary";
+				done.textContent = t("Terminer", "Done");
+				done.addEventListener("click", () => { store.del("available"); store.del("remindAt"); store.del("remindNextLaunch"); closeUpdatePrompt(); });
+				actions.append(copyCommand, done);
+				footnote.textContent = t("Le téléchargement est terminé. L'extension ne peut pas remplacer elle-même un fichier local ni exécuter Spicetify à ta place.", "The download is complete. The extension cannot replace a local file or run Spicetify commands on your behalf.");
+			} catch (error) {
+				log.warn("[SpotifyLinkCleaner] update download", error);
+				update.disabled = false;
+				update.textContent = t("Réessayer le téléchargement", "Retry download");
+				description.textContent = t("Le téléchargement a échoué. Vérifie ta connexion puis réessaie, ou choisis un rappel.", "The download failed. Check your connection and retry, or choose a reminder.");
+			}
+		});
+		nextLaunch.addEventListener("click", () => remember("next"));
+		tomorrow.addEventListener("click", () => remember("tomorrow"));
+		threeDays.addEventListener("click", () => remember("three-days"));
+		actions.append(update, nextLaunch, tomorrow, threeDays);
+		dialog.append(title, description, actions, footnote);
 		backdrop.appendChild(dialog);
-		backdrop.addEventListener("click", (event) => { if (event.target === backdrop) later.click(); });
+		backdrop.addEventListener("click", (event) => {
+			// Deliberately do not dismiss on clicks outside the dialog: a choice is required.
+			if (event.target === backdrop) { event.preventDefault(); event.stopPropagation(); }
+		});
+		updateDialogKeyHandler = (event) => {
+			if (!updateDialogOpen) return;
+			if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); return; }
+			if (event.key !== "Tab") return;
+			const focusable = Array.from(dialog.querySelectorAll("button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex='-1'])"));
+			if (!focusable.length) { event.preventDefault(); dialog.focus(); return; }
+			const first = focusable[0], last = focusable[focusable.length - 1];
+			if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+			else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+		};
+		document.addEventListener("keydown", updateDialogKeyHandler, true);
+		previousBodyOverflow = document.body.style.overflow;
+		document.body.style.overflow = "hidden";
 		document.body.appendChild(backdrop);
 		update.focus();
 	}
@@ -502,6 +610,7 @@
 		suspend: () => {
 			clearInterval(hookGuard);
 			removeHooks();
+			closeUpdatePrompt();
 			document.getElementById("cs-update-backdrop")?.remove();
 			document.getElementById(UPDATE_STYLE_ID)?.remove();
 		}

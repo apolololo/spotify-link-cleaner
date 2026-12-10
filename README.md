@@ -2,7 +2,7 @@
 
 A lightweight [Spicetify](https://spicetify.app) extension that automatically cleans Spotify share links when copied. It removes tracking parameters (such as `si` and `utm_*`) and unnecessary locale prefixes such as `/intl-fr`.
 
-No menu, no settings, and no extra steps. It runs quietly in the background. When a copied link is cleaned, the native Spotify copy notification is kept and its text is updated so users can see that the extension worked.
+No menu, no settings, and no extra steps. It runs quietly in the background. When a copied link is cleaned, the native Spotify copy notification stays in place and its text is changed to confirm the cleanup.
 
 ![Spotify Link Cleaner preview](preview.gif)
 
@@ -11,13 +11,13 @@ No menu, no settings, and no extra steps. It runs quietly in the background. Whe
 **Before**
 
 ```text
-https://open.spotify.com/intl-fr/track/4uLU6hMCjMI75M1A2tKUQC?si=8f3a12b4&utm_source=share
+open.spotify.com/intl-fr/track/…?si=…&utm_source=share
 ```
 
 **After**
 
 ```text
-https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC
+open.spotify.com/track/…
 ```
 
 ## Installation
@@ -33,7 +33,11 @@ spicetify apply
 
 ## Updates
 
-The extension checks for a newer published build when Spotify starts. If one is available, it offers to open the project page or remind you later. Updates are installed manually; the extension never replaces its own files.
+The extension checks for a newer published build when Spotify starts. When an update is available, a required update dialog lets you download it immediately or choose a reminder for the next launch, tomorrow, or in three days.
+
+For a manual installation, the **Update** button downloads `clean-share.js` directly. Replace the existing file in your Spicetify Extensions folder, run `spicetify apply`, and restart Spotify. Spicetify extensions cannot replace files in the local Extensions folder or run system commands by themselves.
+
+If installed through Spicetify Marketplace, use the Marketplace **Installed** tab to apply Marketplace-managed updates.
 
 ## Remove
 
