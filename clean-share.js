@@ -150,6 +150,27 @@
 	let origCopy = null;
 	let wrappedCopy = null;
 	let copyOwner = null;
+	let origShowNotification = null;
+	let wrappedShowNotification = null;
+	let notificationOwner = null;
+	let nativeToastObserver = null;
+	let lastCleanedCopyAt = 0;
+
+	const markCleanedCopy = () => { lastCleanedCopyAt = Date.now(); };
+	const isRecentCleanedCopy = () => Date.now() - lastCleanedCopyAt < 3000;
+	const copyToastText = () => t("Lien Spotify nettoyé et copié ✓", "Spotify link cleaned and copied ✓");
+	const isNativeCopyToast = (value) => {
+		if (typeof value !== "string") return false;
+		const normalized = value.replace(/<[^>]*>/g, " ")
+			.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+			.toLowerCase().replace(/[\s\u00a0]+/g, " ").trim();
+		return /(?:link|lien).*(?:copied|copie)|(?:copied|copie).*(?:clipboard|presse papiers)/i.test(normalized);
+	};
+	const customizeNativeCopyToast = (value) => {
+		if (!isRecentCleanedCopy() || !isNativeCopyToast(value)) return value;
+		lastCleanedCopyAt = 0;
+		return copyToastText();
+	};
 	const onDocumentCopy = (e) => {
 		if (!active) return;
 		try {
@@ -165,6 +186,7 @@
 				e.stopImmediatePropagation?.();
 				e.clipboardData.setData("text/plain", cleaned);
 				e.clipboardData.setData("text/uri-list", cleaned);
+				markCleanedCopy();
 			}
 		} catch (error) {
 			log.warn("[SpotifyLinkCleaner] copy event", error);
@@ -174,11 +196,32 @@
 	function installHooks() {
 		const spicetify = getS();
 
+		if (notificationOwner && notificationOwner !== spicetify) {
+			try { if (notificationOwner.showNotification === wrappedShowNotification) notificationOwner.showNotification = origShowNotification; } catch {}
+			origShowNotification = wrappedShowNotification = notificationOwner = null;
+		}
+		if (typeof spicetify.showNotification === "function" && !wrappedShowNotification) {
+			const original = spicetify.showNotification;
+			const wrapper = function (...args) {
+				args[0] = customizeNativeCopyToast(args[0]);
+				return original.apply(spicetify, args);
+			};
+			try {
+				spicetify.showNotification = wrapper;
+				if (spicetify.showNotification === wrapper) {
+					origShowNotification = original;
+					wrappedShowNotification = wrapper;
+					notificationOwner = spicetify;
+				}
+			} catch (error) { log.warn("[SpotifyLinkCleaner] notification hook unavailable", error); }
+		}
+
 		const clipboard = navigator.clipboard;
 		if (clipboard && typeof clipboard.writeText === "function" && !wrappedWriteText) {
 			const original = clipboard.writeText;
 			const wrapper = function (text) {
 				const output = active ? cleanSpotifyUrl(text) : text;
+				if (output !== text) markCleanedCopy();
 				return original.call(clipboard, output);
 			};
 			try {
@@ -198,12 +241,14 @@
 					return original.call(clipboard, items);
 				}
 					try {
+					let changed = false;
 					const converted = await Promise.all(items.map(async (item) => {
 						if (!item?.types?.includes("text/plain")) return item;
 						const blob = await item.getType("text/plain");
 						const rawText = await blob.text();
 						const cleaned = cleanSpotifyUrl(rawText);
 						if (cleaned === rawText) return item;
+						changed = true;
 						const data = {};
 						for (const type of item.types) {
 							data[type] = (type === "text/plain" || type === "text/uri-list")
@@ -212,6 +257,7 @@
 						}
 						return new ClipboardItem(data);
 					}));
+					if (changed) markCleanedCopy();
 					return original.call(clipboard, converted);
 				} catch (error) {
 					log.warn("[SpotifyLinkCleaner] clipboard.write conversion", error);
@@ -237,6 +283,7 @@
 			const original = clipApi.copy;
 			const wrapper = function (value) {
 				const output = active ? cleanSpotifyUrl(value) : value;
+				if (output !== value) markCleanedCopy();
 				return original.call(clipApi, output);
 			};
 			try {
@@ -250,12 +297,40 @@
 		}
 	}
 
+	function startNativeToastObserver() {
+		if (nativeToastObserver || typeof MutationObserver !== "function") return;
+		const root = document.documentElement || document.body;
+		if (!root) return;
+		const replaceText = (node) => {
+			if (!node) return;
+			if (node.nodeType === 3) {
+				const updated = customizeNativeCopyToast(node.nodeValue);
+				if (updated !== node.nodeValue) node.nodeValue = updated;
+				return;
+			}
+			const children = node.childNodes;
+			if (children) for (let i = 0; i < children.length; i++) replaceText(children[i]);
+		};
+		nativeToastObserver = new MutationObserver((records) => {
+			if (!isRecentCleanedCopy()) return;
+			for (const record of records) {
+				if (record.type === "characterData") replaceText(record.target);
+				for (const node of record.addedNodes || []) replaceText(node);
+			}
+		});
+		nativeToastObserver.observe(root, { subtree: true, childList: true, characterData: true });
+	}
+
 	function removeHooks() {
 		active = false;
 		document.removeEventListener("copy", onDocumentCopy, true);
 		try { if (writeTextOwner?.writeText === wrappedWriteText) writeTextOwner.writeText = origWriteText; } catch {}
 		try { if (writeOwner?.write === wrappedWrite) writeOwner.write = origWrite; } catch {}
 		try { if (copyOwner?.copy === wrappedCopy) copyOwner.copy = origCopy; } catch {}
+		try { if (notificationOwner?.showNotification === wrappedShowNotification) notificationOwner.showNotification = origShowNotification; } catch {}
+		nativeToastObserver?.disconnect();
+		nativeToastObserver = null;
+		origShowNotification = wrappedShowNotification = notificationOwner = null;
 		origWriteText = wrappedWriteText = writeTextOwner = null;
 		origWrite = wrappedWrite = writeOwner = null;
 		origCopy = wrappedCopy = copyOwner = null;
@@ -263,6 +338,7 @@
 
 	document.addEventListener("copy", onDocumentCopy, true);
 	installHooks();
+	startNativeToastObserver();
 	let hookAttempts = 0;
 	const hookGuard = setInterval(() => {
 		if (!active) { clearInterval(hookGuard); return; }
@@ -270,7 +346,8 @@
 		hookAttempts += 1;
 		const nativeReady = !navigator.clipboard?.writeText || Boolean(wrappedWriteText);
 		const spotifyReady = !getS().Platform?.ClipboardAPI?.copy || Boolean(wrappedCopy);
-		if ((nativeReady && spotifyReady) || hookAttempts >= 30) clearInterval(hookGuard);
+		const notificationReady = !getS().showNotification || Boolean(wrappedShowNotification);
+		if ((nativeReady && spotifyReady && notificationReady) || hookAttempts >= 30) clearInterval(hookGuard);
 	}, 1000);
 
 	const hashText = (str) => {

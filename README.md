@@ -2,7 +2,7 @@
 
 A lightweight [Spicetify](https://spicetify.app) extension that automatically cleans Spotify share links when copied. It removes tracking parameters (such as `si` and `utm_*`) and unnecessary locale prefixes such as `/intl-fr`.
 
-No menu, no settings, and no extra steps. It runs quietly in the background.
+No menu, no settings, and no extra steps. It runs quietly in the background. When a copied link is cleaned, the native Spotify copy notification is kept and its text is updated so users can see that the extension worked.
 
 ![Spotify Link Cleaner preview](preview.gif)
 
