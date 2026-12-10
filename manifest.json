@@ -1,0 +1,21 @@
+{
+  "name": "Spotify Link Cleaner",
+  "description": "Automatically cleans Spotify share links when copied. Removes tracking parameters and unnecessary URL prefixes. No setup required.",
+  "preview": "preview.gif",
+  "main": "clean-share.js",
+  "readme": "README.md",
+  "branch": "main",
+  "authors": [
+    {
+      "name": "justttapo",
+      "url": "https://x.com/justttapo"
+    }
+  ],
+  "tags": [
+    "spotify",
+    "links",
+    "privacy",
+    "url cleaner"
+  ],
+  "version": "1.0.0"
+}

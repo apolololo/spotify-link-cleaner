@@ -1,0 +1,26 @@
+name: Report a bug
+description: Something does not work as expected
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Tell us what you did and what you saw. A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Extension version
+      placeholder: 1.0.0
+  - type: input
+    id: system
+    attributes:
+      label: System and install
+      placeholder: Windows, Marketplace
+  - type: input
+    id: spotify
+    attributes:
+      label: Spotify version
